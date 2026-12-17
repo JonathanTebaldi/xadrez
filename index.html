@@ -17,11 +17,26 @@
           <option value="pvp">2 jogadores</option>
         </select>
       </label>
-      <label>Dificuldade
-        <select id="depth">
-          <option value="1">Fácil</option>
-          <option value="2" selected>Médio</option>
-          <option value="4">Difícil</option>
+      <label>Bot
+        <select id="bot">
+          <option value="iniciante">1 · Iniciante</option>
+          <option value="facil">2 · Fácil</option>
+          <option value="medio" selected>3 · Médio</option>
+          <option value="dificil">4 · Difícil</option>
+          <option value="mestre">5 · Mestre</option>
+        </select>
+      </label>
+      <label>Tempo
+        <select id="tc">
+          <option value="0+0">Sem relógio</option>
+          <option value="1+0">Bullet · 1 min</option>
+          <option value="2+1">Bullet · 2 | 1</option>
+          <option value="3+0">Blitz · 3 min</option>
+          <option value="3+2">Blitz · 3 | 2</option>
+          <option value="5+0" selected>Blitz · 5 min</option>
+          <option value="10+0">Rápido · 10 min</option>
+          <option value="15+10">Rápido · 15 | 10</option>
+          <option value="30+0">Clássico · 30 min</option>
         </select>
       </label>
       <button id="new">Novo jogo</button>
@@ -30,9 +45,13 @@
     </div>
   </header>
   <section class="game">
-    <div class="board-wrap">
-      <div id="board"></div>
-      <div id="promo" class="hidden"></div>
+    <div class="board-col">
+      <div class="clock" id="clockTop"><span class="who"></span><span class="time"></span></div>
+      <div class="board-wrap">
+        <div id="board"></div>
+        <div id="promo" class="hidden"></div>
+      </div>
+      <div class="clock" id="clockBottom"><span class="who"></span><span class="time"></span></div>
     </div>
     <aside>
       <div id="status"></div>

@@ -259,8 +259,16 @@ function orderMoves(moves) {
 }
 
 const MATE = 100000;
+const ABORT = new Error("tempo esgotado");
+let deadline = Infinity;
+let nodes = 0;
+
+function tick() {
+  if ((++nodes & 1023) === 0 && Date.now() > deadline) throw ABORT;
+}
 
 function quiesce(s, alpha, beta, depth) {
+  tick();
   const sign = s.turn === "w" ? 1 : -1;
   const stand = sign * evaluate(s.board);
   if (stand >= beta) return beta;
@@ -276,6 +284,7 @@ function quiesce(s, alpha, beta, depth) {
 }
 
 function negamax(s, depth, alpha, beta, ply) {
+  tick();
   const moves = legalMoves(s);
   if (!moves.length) return inCheck(s) ? -MATE + ply : 0;
   if (depth === 0) return quiesce(s, alpha, beta, 4);
@@ -287,15 +296,100 @@ function negamax(s, depth, alpha, beta, ply) {
   return alpha;
 }
 
-function bestMove(s, depth) {
-  const moves = orderMoves(legalMoves(s));
-  let best = [], bestScore = -Infinity;
+// ---------- Bots ----------
+// depth: lances à frente; noise: erro aleatório (centipeões) somado à avaliação;
+// blunder: chance de jogar um lance qualquer; time: limite de tempo (ms) com aprofundamento iterativo.
+const BOTS = {
+  iniciante: { name: "Iniciante", depth: 1, noise: 200, blunder: 0.3 },
+  facil:     { name: "Fácil",     depth: 1, noise: 60,  blunder: 0.08 },
+  medio:     { name: "Médio",     depth: 2, noise: 15,  blunder: 0 },
+  dificil:   { name: "Difícil",   depth: 4, noise: 0,   blunder: 0, time: 3000 },
+  mestre:    { name: "Mestre",    depth: 8, noise: 0,   blunder: 0, time: 5000, book: true },
+};
+
+// Livro de aberturas: sequência de lances jogados -> respostas possíveis.
+const BOOK = {
+  "": ["e4", "d4", "c4", "Nf3"],
+  "e4": ["e5", "c5", "e6", "c6"],
+  "d4": ["d5", "Nf6"],
+  "c4": ["e5", "Nf6", "c5"],
+  "Nf3": ["d5", "Nf6"],
+  "e4 e5": ["Nf3"],
+  "e4 e5 Nf3": ["Nc6"],
+  "e4 e5 Nf3 Nc6": ["Bb5", "Bc4", "d4"],
+  "e4 e5 Nf3 Nc6 Bb5": ["a6", "Nf6"],
+  "e4 e5 Nf3 Nc6 Bc4": ["Bc5", "Nf6"],
+  "e4 e5 Nf3 Nc6 d4": ["exd4"],
+  "e4 c5": ["Nf3", "Nc3"],
+  "e4 c5 Nf3": ["d6", "Nc6", "e6"],
+  "e4 e6": ["d4"],
+  "e4 e6 d4": ["d5"],
+  "e4 c6": ["d4"],
+  "e4 c6 d4": ["d5"],
+  "d4 d5": ["c4", "Nf3"],
+  "d4 d5 c4": ["e6", "c6"],
+  "d4 Nf6": ["c4", "Nf3"],
+  "d4 Nf6 c4": ["e6", "g6"],
+  "c4 e5": ["Nc3", "g3"],
+  "c4 Nf6": ["Nc3", "g3"],
+  "Nf3 d5": ["d4", "g3"],
+  "Nf3 Nf6": ["c4", "d4"],
+};
+
+function bookMove(s, moves, played) {
+  const replies = BOOK[played.join(" ")];
+  if (!replies) return null;
+  const options = moves.filter(m => replies.includes(toSAN(s, m, moves).replace(/[+#]$/, "")));
+  return options.length ? options[Math.floor(Math.random() * options.length)] : null;
+}
+
+function searchRoot(s, moves, depth, noise) {
+  const scored = [];
+  let best = -MATE - 1;
   for (const m of moves) {
-    const score = -negamax(makeMove(s, m), depth - 1, -MATE - 1, -bestScore + 1, 1);
-    if (score > bestScore) { bestScore = score; best = [m]; }
-    else if (score === bestScore) best.push(m);
+    // Com ruído, cada lance precisa de avaliação exata (janela cheia); sem ruído, poda pela melhor nota.
+    let score = noise
+      ? -negamax(makeMove(s, m), depth - 1, -MATE - 1, MATE + 1, 1)
+      : -negamax(makeMove(s, m), depth - 1, -MATE - 1, -best + 1, 1);
+    if (noise) score += (Math.random() * 2 - 1) * noise;
+    if (score > best) best = score;
+    scored.push({ m, score });
   }
-  return best[Math.floor(Math.random() * best.length)];
+  return scored;
+}
+
+function pickBest(scored) {
+  const top = Math.max(...scored.map(x => x.score));
+  const best = scored.filter(x => x.score === top);
+  return best[Math.floor(Math.random() * best.length)].m;
+}
+
+function bestMove(s, bot, played = []) {
+  const moves = orderMoves(legalMoves(s));
+  if (!moves.length) return null;
+  if (bot.book) {
+    const b = bookMove(s, moves, played);
+    if (b) return b;
+  }
+  if (Math.random() < bot.blunder) return moves[Math.floor(Math.random() * moves.length)];
+  if (!bot.time) return pickBest(searchRoot(s, moves, bot.depth, bot.noise));
+
+  // Aprofundamento iterativo até acabar o tempo; usa o resultado da última profundidade completa.
+  let best = moves[0], order = moves;
+  deadline = Date.now() + bot.time;
+  try {
+    for (let d = 1; d <= bot.depth; d++) {
+      const scored = searchRoot(s, order, d, 0);
+      best = pickBest(scored);
+      order = scored.sort((a, b) => b.score - a.score).map(x => x.m);
+      if (Math.abs(scored[0].score) >= MATE - 100) break;
+    }
+  } catch (e) {
+    if (e !== ABORT) throw e;
+  } finally {
+    deadline = Infinity;
+  }
+  return best;
 }
 
 // ---------- Interface ----------
@@ -304,9 +398,70 @@ const statusEl = document.getElementById("status");
 const historyEl = document.getElementById("history");
 const promoEl = document.getElementById("promo");
 const modeEl = document.getElementById("mode");
-const depthEl = document.getElementById("depth");
+const botEl = document.getElementById("bot");
+const tcEl = document.getElementById("tc");
 
 let game, stack, sanList, selected, legal, lastMove, flipped, gameOver, thinking, repetitions;
+
+// ---------- Relógio ----------
+// clock.w / clock.b: tempo restante (ms) no início do lance atual; turnStart: quando o lance atual começou.
+let clock = null, flagged = null;
+
+function setupClock() {
+  const [min, inc] = tcEl.value.split("+").map(Number);
+  clock = min ? { w: min * 60000, b: min * 60000, inc: inc * 1000, turnStart: 0 } : null;
+  flagged = null;
+}
+
+const clockRunning = () => clock && !gameOver && sanList.length > 0;
+
+function remaining(color) {
+  if (!clock) return Infinity;
+  let t = clock[color];
+  if (color === game.turn && clockRunning()) t -= Date.now() - clock.turnStart;
+  return Math.max(0, t);
+}
+
+function formatTime(ms) {
+  if (ms < 10000) return (Math.floor(ms / 100) / 10).toFixed(1);
+  const s = Math.ceil(ms / 1000);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(sec).padStart(2, "0");
+}
+
+function onlyKing(color) {
+  return !game.board.some(p => p && p[0] === color && p[1] !== "k");
+}
+
+function flag(color) {
+  if (clock) clock[color] = 0;
+  flagged = color;
+  thinking = false;
+  promoEl.classList.add("hidden");
+  render();
+}
+
+function renderClocks() {
+  const top = document.getElementById("clockTop"), bottom = document.getElementById("clockBottom");
+  const colors = flipped ? ["w", "b"] : ["b", "w"];
+  [top, bottom].forEach((el, k) => {
+    el.classList.toggle("hidden", !clock);
+    if (!clock) return;
+    const c = colors[k];
+    const ms = remaining(c);
+    const isBot = modeEl.value === "ai" && c !== humanColor();
+    el.querySelector(".who").textContent = (c === "w" ? "Brancas" : "Pretas") + (isBot ? " · " + BOTS[botEl.value].name : "");
+    el.querySelector(".time").textContent = formatTime(ms);
+    el.classList.toggle("active", c === game.turn && !gameOver);
+    el.classList.toggle("low", ms < 20000);
+  });
+}
+
+setInterval(() => {
+  if (!clockRunning() || flagged) return;
+  if (remaining(game.turn) <= 0) flag(game.turn);
+  else renderClocks();
+}, 100);
 
 function newGame() {
   game = initialState();
@@ -319,6 +474,7 @@ function newGame() {
   thinking = false;
   legal = legalMoves(game);
   promoEl.classList.add("hidden");
+  setupClock();
   render();
   maybeAI();
 }
@@ -332,8 +488,19 @@ function isAITurn() {
 }
 
 function playMove(m) {
+  if (gameOver) return;
+  const savedClock = clock && { w: clock.w, b: clock.b };
+  if (clock) {
+    const now = Date.now();
+    if (sanList.length > 0) {
+      clock[game.turn] -= now - clock.turnStart;
+      if (clock[game.turn] <= 0) return flag(game.turn);
+      clock[game.turn] += clock.inc;
+    }
+    clock.turnStart = now;
+  }
   const san = toSAN(game, m, legal);
-  stack.push({ game, lastMove, repetitions: { ...repetitions } });
+  stack.push({ game, lastMove, repetitions: { ...repetitions }, clock: savedClock });
   game = makeMove(game, m);
   lastMove = m;
   sanList.push(san);
@@ -350,7 +517,14 @@ function maybeAI() {
   thinking = true;
   renderStatus();
   setTimeout(() => {
-    const m = bestMove(game, Number(depthEl.value));
+    if (!thinking) return;
+    let bot = BOTS[botEl.value];
+    if (clock && bot.time) {
+      // Com relógio, o bot não gasta mais que uma fração do tempo que lhe resta.
+      const budget = remaining(game.turn) / 30 + clock.inc * 0.8;
+      bot = { ...bot, time: Math.max(100, Math.min(bot.time, budget)) };
+    }
+    const m = bestMove(game, bot, sanList);
     thinking = false;
     if (m) playMove(m);
   }, 50);
@@ -364,8 +538,11 @@ function undo() {
     game = prev.game;
     lastMove = prev.lastMove;
     repetitions = prev.repetitions;
+    if (clock && prev.clock) { clock.w = prev.clock.w; clock.b = prev.clock.b; }
     sanList.pop();
   }
+  if (clock) clock.turnStart = Date.now();
+  flagged = null;
   legal = legalMoves(game);
   selected = -1;
   gameOver = false;
@@ -434,6 +611,7 @@ function render() {
   renderHistory();
   renderCaptured();
   renderStatus();
+  renderClocks();
 }
 
 function addCoord(sq, cls, text) {
@@ -470,7 +648,14 @@ function renderStatus() {
   const name = game.turn === "w" ? "Brancas" : "Pretas";
   let text;
   gameOver = false;
-  if (!legal.length) {
+  if (flagged) {
+    gameOver = true;
+    const winner = other(flagged);
+    const wName = winner === "w" ? "Brancas" : "Pretas";
+    text = onlyKing(winner)
+      ? `Tempo esgotado das ${flagged === "w" ? "Brancas" : "Pretas"}, mas as ${wName} não têm material para dar mate: empate.`
+      : `Tempo esgotado! ${wName} vencem.`;
+  } else if (!legal.length) {
     gameOver = true;
     text = inCheck(game) ? `Xeque-mate! ${game.turn === "w" ? "Pretas" : "Brancas"} vencem.` : "Empate por afogamento.";
   } else if (insufficientMaterial(game.board)) {
@@ -480,7 +665,7 @@ function renderStatus() {
   } else if (repetitions[positionKey(game)] >= 3) {
     gameOver = true; text = "Empate por tripla repetição.";
   } else if (thinking) {
-    text = "Computador pensando…";
+    text = `${BOTS[botEl.value].name} está pensando…`;
   } else {
     text = `Vez das ${name}` + (inCheck(game) ? " — Xeque!" : "");
   }
@@ -497,6 +682,8 @@ document.getElementById("flip").onclick = () => {
   maybeAI();
 };
 modeEl.onchange = () => { if (!thinking) { render(); maybeAI(); } };
+botEl.onchange = () => renderClocks();
+tcEl.onchange = () => { if (!thinking) newGame(); };
 
 flipped = false;
 newGame();
