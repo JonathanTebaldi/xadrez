@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Xadrez</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>Xadrez</h1>
+    <div class="controls">
+      <label>Modo
+        <select id="mode">
+          <option value="ai">Contra o computador</option>
+          <option value="pvp">2 jogadores</option>
+        </select>
+      </label>
+      <label>Dificuldade
+        <select id="depth">
+          <option value="1">Fácil</option>
+          <option value="2" selected>Médio</option>
+          <option value="4">Difícil</option>
+        </select>
+      </label>
+      <button id="new">Novo jogo</button>
+      <button id="undo">Desfazer</button>
+      <button id="flip">Girar tabuleiro</button>
+    </div>
+  </header>
+  <section class="game">
+    <div class="board-wrap">
+      <div id="board"></div>
+      <div id="promo" class="hidden"></div>
+    </div>
+    <aside>
+      <div id="status"></div>
+      <div class="captured"><span id="capW"></span><span id="capB"></span></div>
+      <ol id="history"></ol>
+    </aside>
+  </section>
+</main>
+<script src="chess.js"></script>
+</body>
+</html>
